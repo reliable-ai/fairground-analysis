@@ -18,7 +18,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: jansim/fairness-datasets-2
+  IMAGE_NAME: reliable-ai/fairground-analysis
 
 jobs:
   build-and-push-image:
