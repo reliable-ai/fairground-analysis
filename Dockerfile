@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 
 # Set meta information
-LABEL org.opencontainers.image.source="https://github.com/jansim/fairground-analysis/"
+LABEL org.opencontainers.image.source="https://github.com/reliable-ai/fairground-analysis/"
 LABEL org.opencontainers.image.description="This repository contains the Python package and empirical experiments for the *FairGround* framework and paper."
 LABEL org.opencontainers.image.licenses="CC BY 4.0"
 
