@@ -1,0 +1,262 @@
+---
+title: "Comparing Collections"
+format:
+  # pdf:
+  #   keep-tex: true
+  html:
+    toc: true
+---
+
+# Setup
+
+```{r setup}
+source("R/_load.R")
+```
+
+```{r}
+res_raw <- load_res_raw()
+```
+
+```{r}
+res <- res_raw %>%
+  clean_res() %>% 
+  add_scenario_id()
+```
+
+```{r}
+delta <- calculate_deltas(res)
+```
+
+```{r}
+ranks_base <- compute_ranks(delta, "delta_eqodds_diff")
+ranks_base <- compute_ranks(delta, "delta_dempar_diff")
+```
+
+```{r}
+collection_open_all <- load_collection("collection_open_licensed_all")
+collection_open_large <- load_collection("collection_open_licensed_large")
+collection_open_small <- load_collection("collection_open_licensed_small")
+```
+
+```{r}
+stopifnot(all(
+  collection_open_all$scenario_id %in% ranks_base$mv_dim_scenario_id
+))
+stopifnot(all(
+  collection_open_large$scenario_id %in% ranks_base$mv_dim_scenario_id
+))
+stopifnot(all(
+  collection_open_small$scenario_id %in% ranks_base$mv_dim_scenario_id
+))
+```
+
+
+```{r}
+collection_typical_3 <- tibble(
+  scenario_id = c(
+    "adult:race",
+    "german_credit:age",
+    "compas:race"
+  )
+)
+```
+
+
+```{r}
+collection_friedler_2019 <- tibble(
+  scenario_id = c(
+    "adult:race",
+    "german_credit:age", # replaced sex with age, as sex is not in the data!
+    "ricci:Race",
+    "compas:race",
+    "compas_2_years_violent:race"
+  )
+)
+
+stopifnot(all(
+  collection_friedler_2019$scenario_id %in% ranks_base$mv_dim_scenario_id
+))
+```
+
+```{r}
+collection_aif360 <- tibble(
+  scenario_id = c(
+    "adult:race", # race:sex in AIF360?
+    "compas:sex;race",
+    "bank:age",
+    "german_credit:age",# replaced sex with age, as sex is not in the data!
+    # "law_school:race", (Regression dataset)
+    "meps_panel_19_fy2015:RACE",
+    "meps_panel_20_fy2015:RACE",
+    "meps_panel_21_fy2016:RACE"
+  )
+)
+
+
+stopifnot(all(
+  collection_aif360$scenario_id %in% ranks_base$mv_dim_scenario_id
+))
+```
+
+```{r}
+collection_abcfair <- tibble(
+  scenario_id = c(
+    # "SchoolPerformance:sex;education of parents", # we don't have this one (yet)
+    "folktables_acsemployment:RAC1P", # sex;age;marital status;race;disability"
+    "folktables_acsincome:RAC1P", # sex;age;marital status; race"
+    "folktables_acsmobility:RAC1P", # sex;age;race;disability"
+    "folktables_acspubliccoverage:RAC1P", # sex;age;race"
+    "folktables_acstraveltime:RAC1P" # sex;age;race;disability
+  )
+)
+
+print(collection_abcfair$scenario_id %in% ranks_base$mv_dim_scenario_id)
+stopifnot(all(
+  collection_abcfair$scenario_id %in% ranks_base$mv_dim_scenario_id
+))
+```
+
+
+
+
+```{r}
+ranks <- bind_rows(
+  ranks_base %>% 
+    mutate(collection = "all"),
+  ranks_base %>%
+    filter(mv_dim_scenario_id %in% collection_open_all$scenario_id) %>% 
+    mutate(collection = "open_all"),
+  ranks_base %>%
+    filter(mv_dim_scenario_id %in% collection_open_large$scenario_id) %>% 
+    mutate(collection = "open_large"),
+  ranks_base %>%
+    filter(mv_dim_scenario_id %in% collection_open_small$scenario_id) %>% 
+    mutate(collection = "open_small"),
+  ranks_base %>%
+    filter(mv_dim_scenario_id %in% collection_typical_3$scenario_id) %>% 
+    mutate(collection = "typical_3"),
+  ranks_base %>%
+    filter(mv_dim_scenario_id %in% collection_friedler_2019$scenario_id) %>% 
+    mutate(collection = "friedler_2019"),
+  ranks_base %>%
+    filter(mv_dim_scenario_id %in% collection_aif360$scenario_id) %>% 
+    mutate(collection = "collection_aif360"),
+  ranks_base %>%
+    filter(mv_dim_scenario_id %in% collection_abcfair$scenario_id) %>% 
+    mutate(collection = "collection_abcfair")
+)
+```
+
+
+```{r}
+fig_ranks_combined_theme <- theme(
+    strip.placement = "outside",
+    strip.text.y.left = element_text(angle = 0),
+    strip.background = element_blank()
+  )
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 10
+fig_ranks_combined_a <- ranks %>%
+  count(collection, mv_dim_processing, rank) %>%
+  group_by(collection) %>% 
+  mutate(
+    frac = n / sum(n)
+  ) %>% 
+  ggplot() +
+  aes(
+    x = rank %>% as.factor(),
+    y = frac,
+    fill = factor(rank)
+  ) +
+  geom_col() +
+  facet_grid(mv_dim_processing ~ collection, switch = "y", scales = "free") +
+  fig_ranks_combined_theme +
+  geom_abline(intercept = 0, slope = 0) +
+  theme(axis.line.x = element_blank()) +
+  labs(x="Rank of Method", y="") +
+  scale_y_continuous(labels=scales::percent) +
+  scale_fill_manual(values = c_scale_ranks[1:7]) +
+  theme(legend.position = "none")
+fig_ranks_combined_a
+```
+
+
+```{r}
+ranks_summary <- ranks %>%
+  filter() %>% 
+  group_by(collection, mv_dim_processing) %>% 
+  summarise(
+    avg_rank = mean(rank),
+    ever_best = sum(rank == 1) > 0,
+    n = n()
+  )
+
+# Reorder mv_dim_processing based on avg_rank for "all" collection
+processing_order <- ranks_summary %>%
+  filter(collection == "all") %>%
+  arrange(avg_rank) %>%
+  pull(mv_dim_processing)
+
+ranks <- ranks %>%
+  mutate(mv_dim_processing = factor(mv_dim_processing, levels = processing_order))
+
+ranks_summary <- ranks_summary %>%
+  mutate(mv_dim_processing = factor(mv_dim_processing, levels = processing_order))
+ranks_summary %>% 
+  ggplot() +
+  aes(
+    x = mv_dim_processing,
+    y = avg_rank
+  ) +
+  geom_col() +
+  facet_wrap(~ collection)
+```
+
+```{r}
+ranks_summary %>% 
+  ggplot() +
+  aes(
+    x = mv_dim_processing,
+    y = collection,
+    fill = ever_best
+  ) +
+  geom_tile()
+```
+
+```{r}
+ranks_summary %>% 
+  mutate(
+    ever_best = if_else(ever_best, "️X", " ")
+  ) %>% 
+  pivot_wider(id_cols = mv_dim_processing, names_from = collection, values_from = ever_best) %>% 
+  knitr::kable()
+```
+
+```{r}
+ranks %>% filter(collection == "collection_abcfair") %>% distinct(mv_dim_dataset_id)
+```
+
+
+```{r}
+ranks %>% 
+  group_by(collection) %>% 
+  summarise(
+    `Avg. EqOddDif` = mean(equalized_odds_difference),
+    `SD EqOddDif` = sd(equalized_odds_difference),
+    `Avg. DemParDif` = mean(demographic_parity_difference),
+    `SD DemParDif` = sd(demographic_parity_difference),
+    `N Datasets` = n_distinct(mv_dim_dataset_id)
+  ) %>% 
+  arrange(
+    `N Datasets`
+  ) %>% 
+  mutate(
+    across(c(`Avg. EqOddDif`, `Avg. DemParDif`), ~ ifelse(. == min(.), paste0("**", round(., 2), "**"), round(., 2))),
+    across(c(`SD EqOddDif`, `SD DemParDif`), ~ ifelse(. == max(.), paste0("**", round(., 2), "**"), round(., 2)))
+  ) %>%
+  knitr::kable()
+```
+

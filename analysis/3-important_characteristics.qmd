@@ -1,0 +1,463 @@
+---
+title: "Identifying Important Characteristics"
+format:
+  pdf:
+    keep-tex: true
+  html:
+    toc: true
+---
+
+This file contains the analysis used to identify important dataset characteristics.
+
+```{r setup}
+source("R/_load.R")
+```
+
+```{r}
+res_raw <- load_res_raw()
+```
+
+```{r}
+res <- res_raw %>%
+  clean_res()
+```
+
+```{r}
+delta <- calculate_deltas(res)
+```
+
+# Identifying Important Characteristics
+
+```{r}
+# New data has metadata included
+meta_combined <- delta
+```
+
+```{r}
+meta_combined %>%
+  select(starts_with("meta_")) %>%
+  colnames()
+```
+
+### Predicting "Raw" Delta
+
+Currently only for one metric, but we could do this for all four.
+
+```{r}
+library(tidymodels)
+library(patchwork) # Add patchwork for combining plots
+
+# Define target variables
+delta_columns <- c(
+  "delta_perf_balanced_accuracy", 
+  "delta_perf_f1", 
+  "delta_eqodds_diff", 
+  "delta_dempar_diff"
+)
+
+# Function to fit models for a specified target variable
+fit_models_by_processing <- function(
+    data,
+    target_var,
+    model_type = "rf",
+    average_across_seeds = F
+  ) {
+  
+  if (average_across_seeds) {
+    data <- data %>% 
+      group_by(across(
+        .cols = starts_with("mv_dim_") & !any_of("mv_dim_seed")
+      )) %>% 
+      summarise(
+        across(
+          where(is.numeric),
+          mean
+        )
+      )
+  }
+  
+  
+  # Create separate models for each processing algorithm
+  models_by_processing <- data %>%
+    group_by(mv_dim_processing) %>%
+    group_map(function(data, group) {
+      if (model_type == "rf") {
+        model <- rand_forest(mode = "regression") %>%
+          set_engine("ranger", importance = "impurity")
+      } else if (model_type == "lm") {
+        model <- linear_reg()
+      } else {
+        stop("Unknown model_type")
+      }
+
+      model_fit <- model %>%
+        fit_xy(
+          x = data %>% select(starts_with("meta_")),
+          y = data %>% pull(!!sym(target_var))
+        )
+
+      list(
+        processing = group$mv_dim_processing,
+        model = model_fit,
+        target = target_var
+      )
+    })
+  
+  return(models_by_processing)
+}
+
+# Run for all delta columns
+print_output <- FALSE
+all_models <- lapply(delta_columns, function(col) {
+  cat("\n\n## Models for", col, "\n")
+  models <- fit_models_by_processing(
+    meta_combined,
+    target_var = col,
+    model_type = "rf"
+  )
+  
+  # Print results for each model in this target column
+  if (print_output) {
+    for (model_info in models) {
+      cat("\nResults for processing algorithm:", model_info$processing, "\n")
+      if (model_type == "lm") {
+        print(summary(model_info$model$fit))
+      } else {
+        print(model_info$model)
+      }
+    } 
+  }
+  
+  return(models)
+})
+
+# Name the list elements for easy access
+names(all_models) <- delta_columns
+
+# For backward compatibility, keep the models for delta_eqodds_diff accessible as models_by_processing
+models_by_processing <- all_models[["delta_eqodds_diff"]]
+```
+
+#### Feature Importance
+
+```{r}
+# Calculate and visualize feature importance for each model and target
+importance_by_target <- lapply(delta_columns, function(target) {
+  models <- all_models[[target]]
+  
+  importance_by_processing <- models %>%
+    map_dfr(function(model_info) {
+      imp <- model_info$model %>%
+        vip::vi() %>%
+        mutate(
+          Processing = model_info$processing,
+          Target = target,
+          Importance = Importance / max(Importance) # Normalize importance scores
+        )
+      return(imp)
+    }) %>% 
+    group_by(Variable) %>% 
+    mutate(
+      avg_imp = mean(Importance, na.rm = T),
+      median_imp = median(Importance, na.rm = T)
+    ) %>% 
+    ungroup() %>% 
+    arrange(desc(median_imp))
+  
+  return(importance_by_processing)
+})
+
+# Combine all importance data
+all_importance <- bind_rows(importance_by_target)
+
+# For backward compatibility
+importance_by_processing <- all_importance %>% 
+  filter(Target == "delta_eqodds_diff")
+
+# Create top 10 data frames for each target
+top_10_by_target <- list()
+for(target in delta_columns) {
+  importance_data <- all_importance %>% 
+    filter(Target == target)
+  
+  top_10_by_target[[target]] <- importance_data %>% 
+    filter(
+      Variable %in% (importance_data %>% 
+                      group_by(Variable) %>% 
+                      summarize(median_imp = median(Importance, na.rm=TRUE)) %>% 
+                      arrange(desc(median_imp)) %>% 
+                      head(10) %>% 
+                      pull(Variable))
+    )
+}
+
+importance_by_processing_top_10 <- importance_by_processing %>% 
+  filter(
+    Variable %in% (Variable %>% unique() %>% head(10))
+  )
+```
+
+```{r}
+# Helper functions for creating consistent plots
+get_friendly_title <- function(target) {
+  case_when(
+    target == "delta_perf_balanced_accuracy" ~ "Balanced Accuracy",
+    target == "delta_perf_f1" ~ "F1 Score",
+    target == "delta_eqodds_diff" ~ "Equalized Odds",
+    target == "delta_dempar_diff" ~ "Demographic Parity",
+    TRUE ~ target
+  )
+}
+
+# Function to create feature importance plot for a given target
+create_varimp_plot <- function(target, data_by_target, highlight = NULL) {
+  title <- get_friendly_title(target)
+  
+  plot <- data_by_target[[target]] %>%
+    mutate(Variable = clean_meta_names(Variable)) %>% 
+    ggplot() +
+    aes(x = reorder(Variable, median_imp), y = Importance) +
+    geom_boxplot() +
+    geom_point(alpha = 0.4, shape = 19) +
+    coord_flip() +
+    theme_minimal() +
+    labs(
+      # title = title,
+      x = "",
+      y = "Normalized Importance"
+    )
+  
+  # Add highlighted processing method if specified
+  if(!is.null(highlight)) {
+    highlighted_data <- data_by_target[[target]] %>%
+      mutate(Variable = clean_meta_names(Variable)) %>% 
+      filter(Processing == highlight)
+      
+    
+    if(nrow(highlighted_data) > 0) {
+      plot <- plot +
+        geom_point(
+          data = highlighted_data,
+          aes(x = reorder(Variable, median_imp), y = Importance),
+          color = c_cat_1,
+          size = 3,
+          shape = 13
+        )
+    }
+  }
+  
+  return(plot)
+}
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 10
+# Plot feature importance
+importance_by_processing %>%
+  ggplot(aes(x = reorder(Variable, Importance), y = Importance)) +
+  geom_col() +
+  coord_flip() +
+  facet_wrap(~Processing) +
+  labs(
+    title = "Feature Importance by Processing Algorithm",
+    x = "Feature",
+    y = "Normalized Importance"
+  )
+```
+
+```{r}
+importance_by_processing_top_10 %>%
+  ggplot() +
+  aes(x = reorder(Variable, Importance), y = Importance, color = Processing) +
+  geom_point(size = 3) +
+  coord_flip() +
+  labs(
+    x = "Feature",
+    y = "Normalized Importance"
+  )
+```
+
+```{r fig-pred-varimp-balanced-accuracy}
+#| fig-width: 8
+#| fig-height: 4
+
+# Create feature importance plot for balanced accuracy
+target <- "delta_perf_balanced_accuracy"
+varimp_plots_balanced_accuracy <- create_varimp_plot(target, top_10_by_target)
+varimp_plots_balanced_accuracy
+```
+
+```{r fig-pred-varimp-f1}
+#| fig-width: 8
+#| fig-height: 4
+
+# Create feature importance plot for F1
+target <- "delta_perf_f1"
+varimp_plots_f1 <- create_varimp_plot(target, top_10_by_target)
+varimp_plots_f1
+```
+
+```{r fig-pred-varimp-eqodds}
+#| fig-width: 8
+#| fig-height: 4
+
+# Create feature importance plot for equalized odds
+target <- "delta_eqodds_diff"
+varimp_plots_eqodds <- create_varimp_plot(target, top_10_by_target)
+varimp_plots_eqodds
+```
+
+```{r fig-pred-varimp-dempar}
+#| fig-width: 8
+#| fig-height: 4
+
+# Create feature importance plot for demographic parity
+target <- "delta_dempar_diff"
+varimp_plots_dempar <- create_varimp_plot(target, top_10_by_target)
+varimp_plots_dempar
+```
+
+```{r fig-pred-varimp-combined}
+#| fig-width: 12
+#| fig-height: 8
+
+# Combine all feature importance plots using patchwork
+combined_varimp_plot <- (
+  varimp_plots_balanced_accuracy + varimp_plots_f1) / 
+  (varimp_plots_eqodds + varimp_plots_dempar) +
+  plot_annotation(tag_levels = c("A"))
+  # labs(title = "")
+
+combined_varimp_plot
+```
+
+
+```{r fig-pred-varimp-dempar--highlight}
+#| fig-width: 8
+#| fig-height: 4
+
+target <- "delta_dempar_diff"
+varimp_plots_eqodds_hl <- create_varimp_plot(target, top_10_by_target, highlight = "CalibratedEqOdds (post)")
+varimp_plots_eqodds_hl
+```
+
+```{r fig-pred-varimp-eqodds--highlight}
+#| fig-width: 8
+#| fig-height: 4
+
+target <- "delta_eqodds_diff"
+varimp_plots_eqodds_hl <- create_varimp_plot(target, top_10_by_target, highlight = "AdversarialDebiasing (in)")
+varimp_plots_eqodds_hl
+```
+
+```{r}
+# Print top 5 important features for each processing algorithm
+importance_by_processing %>%
+  group_by(Processing) %>%
+  slice_max(order_by = Importance, n = 5) %>%
+  arrange(Processing, desc(Importance)) %>%
+  knitr::kable(digits = 3)
+```
+
+### Predicted vs Observed Plot
+
+```{r}
+# Function to create predicted vs observed plot for a given target
+create_pred_vs_obs_plot <- function(target, models, data) {
+  title <- get_friendly_title(target)
+  
+  predictions <- get_predictions(models[[target]], data, target)
+  
+  predictions %>%
+    ggplot(aes(x = Observed, y = Predicted)) +
+    geom_abline(slope = 1, intercept = 0, color = "grey", linetype = "dashed") +
+    geom_point(alpha = 0.5) +
+    facet_wrap(~Processing) +
+    labs(
+      # title = title,
+      x = "Observed Delta",
+      y = "Predicted Delta"
+    ) +
+    lims(x = c(-1, 1), y = c(-1, 1)) +
+    coord_fixed(ratio = 1, clip = "off") +
+    theme_minimal()
+}
+```
+
+
+```{r}
+# Create a function to get predictions for a specific target
+get_predictions <- function(models, data, target_var) {
+  map_dfr(models, function(model_info) {
+    filtered_data <- data %>%
+      filter(mv_dim_processing == model_info$processing)
+
+    predictions <- predict(model_info$model,
+      new_data = filtered_data %>% select(starts_with("meta_"))
+    )
+
+    tibble(
+      Processing = model_info$processing,
+      Predicted = predictions$.pred,
+      Observed = filtered_data %>% pull(!!sym(target_var))
+    )
+  })
+}
+
+# Display the original single plot for backward compatibility
+predictions_by_processing <- get_predictions(all_models[["delta_eqodds_diff"]], meta_combined, "delta_eqodds_diff")
+```
+
+```{r fig-pred-vs-observed-balanced-accuracy}
+#| fig-width: 10
+#| fig-height: 6
+
+# Create predicted vs observed plot for balanced accuracy
+target <- "delta_perf_balanced_accuracy"
+pred_vs_obs_balanced_accuracy <- create_pred_vs_obs_plot(target, all_models, meta_combined)
+pred_vs_obs_balanced_accuracy
+```
+
+```{r fig-pred-vs-observed-f1}
+#| fig-width: 10
+#| fig-height: 6
+
+# Create predicted vs observed plot for F1 score
+target <- "delta_perf_f1"
+pred_vs_obs_f1 <- create_pred_vs_obs_plot(target, all_models, meta_combined)
+pred_vs_obs_f1
+```
+
+```{r fig-pred-vs-observed-eqodds}
+#| fig-width: 10
+#| fig-height: 6
+
+# Create predicted vs observed plot for equalized odds
+target <- "delta_eqodds_diff"
+pred_vs_obs_eqodds <- create_pred_vs_obs_plot(target, all_models, meta_combined)
+pred_vs_obs_eqodds
+```
+
+```{r fig-pred-vs-observed-dempar}
+#| fig-width: 10
+#| fig-height: 6
+
+# Create predicted vs observed plot for demographic parity
+target <- "delta_dempar_diff"
+pred_vs_obs_dempar <- create_pred_vs_obs_plot(target, all_models, meta_combined)
+pred_vs_obs_dempar
+```
+
+```{r fig-pred-vs-observed-combined}
+#| fig-width: 12
+#| fig-height: 12
+
+# Combine all pred vs obs plots using patchwork
+combined_pred_obs_plot <- (pred_vs_obs_balanced_accuracy + pred_vs_obs_f1) / 
+                         (pred_vs_obs_eqodds + pred_vs_obs_dempar)+
+  plot_annotation(tag_levels = "A") &
+  labs(title = "")
+
+combined_pred_obs_plot
+```

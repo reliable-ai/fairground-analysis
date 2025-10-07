@@ -1,0 +1,155 @@
+---
+title: "Dataset Descriptives"
+format:
+  pdf:
+    keep-tex: true
+  html:
+    toc: true
+---
+
+This file contains only minor descriptive analyses, largely used to produce the table of datasets and specific numbers used in the body of the paper.
+
+```{r setup}
+source("R/_load.R")
+```
+
+# Data Loading / Prep.
+
+```{r}
+meta <- load_meta()
+meta
+```
+
+
+```{r}
+meta_base <- meta %>% 
+  distinct(ann_base_dataset_name, .keep_all = T)
+meta_base
+```
+
+# Simple Descriptives
+
+```{r}
+calc_percent <- . %>% 
+  mutate(freq = round((n / sum(n)) * 100, digits = 2))
+```
+
+
+## By Variant
+
+Number of Datasets
+
+```{r}
+meta %>% 
+  nrow()
+```
+
+```{r}
+meta_base %>% 
+  nrow()
+```
+
+Countries
+
+```{r}
+country_counts <- meta %>% 
+  mutate(
+    country_name = countrycode::countrycode(
+      ann_country, "iso3c", "country.name",
+      custom_match = c(
+        "WORLD" = "World",
+        "HUN;CHE;USA" = "Hungary, Switzerland & United States"
+      )
+    )
+  ) %>% 
+  count(country_name, sort = T) %>% 
+  calc_percent()
+country_counts
+```
+
+```{r}
+country_counts %>% 
+  knitr::kable(format = "latex", booktabs = T)
+```
+
+
+```{r}
+meta_base %>% 
+  count(ann_country, sort = T) %>% 
+  calc_percent()
+```
+
+Continents
+
+```{r}
+meta %>% 
+  count(ann_continent, sort = T)
+```
+
+```{r}
+meta_base %>% 
+  count(ann_continent, sort = T)
+```
+
+### Rows/ Cols
+
+```{r}
+meta %>% 
+  select(meta_pretrans_n_rows, meta_pretrans_n_cols) %>% 
+  summary()
+```
+
+
+### Domain
+
+```{r}
+meta %>% 
+  count(ann_domain_class, sort = T) %>% 
+  calc_percent()
+```
+
+
+### License
+
+```{r}
+meta %>% 
+  count(ann_license, sort = T)
+```
+
+
+## List of Datasets (for paper)
+
+```{r}
+meta %>% 
+  mutate(
+    citation_latex = str_extract_all(
+      ann_citation, "@\\w+\\s*\\{\\s*([^,\\s]+)"
+    ) %>%
+      lapply(str_replace_all, "@\\w+\\s*\\{\\s*", "") %>% 
+      sapply(function(keys) {
+          if (length(keys) > 0)
+              paste0("\\citep{", paste(keys, collapse = ", "), "}") else NA
+      })
+  ) %>% 
+  transmute(
+    " " = row_number(),
+    # id,
+    Name = ann_dataset_name %>% 
+      str_replace_all(stringr::fixed("_"), "\\_"),
+    # ann_base_dataset_name,
+    Rows = meta_pretrans_n_rows,
+    Columns = meta_pretrans_n_cols,
+    Citation = citation_latex,
+    License = ann_license
+  ) %>%
+  knitr::kable(
+    booktabs = T,
+    format = "latex",
+    linesep = "",
+    escape = F,
+    format.args = list(big.mark = ",")
+  ) %>%
+  cat()
+```
+
+ 

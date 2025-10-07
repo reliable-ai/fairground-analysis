@@ -1,0 +1,1486 @@
+---
+title: "Main Analysis"
+format:
+  pdf:
+    keep-tex: true
+  html:
+    toc: true
+---
+
+This file contains the majority of analyses described in the paper.
+
+# Setup
+
+```{r setup}
+source("R/_load.R")
+```
+
+```{r}
+res_raw <- load_res_raw()
+```
+
+```{r}
+res <- res_raw %>%
+  clean_res()
+```
+
+```{r}
+ann <- load_ann()
+ann
+```
+
+```{r}
+res_ann <- res %>% 
+  left_join(
+    ann,
+    by = c("mv_dim_dataset_id"="ann_new_dataset_id")
+  )
+```
+
+# Errors
+
+Check for errors in experiments, this was mostly used during development.
+
+## Counts
+
+```{r}
+res %>%
+  count(mv_error_type, sort = T) %>%
+  mutate(p = (n / sum(n) * 100) %>% round(digits = 2))
+```
+
+### Dataset x Error Type
+
+```{r}
+res %>%
+  group_by(mv_dim_dataset_id) %>%
+  mutate(n = n()) %>%
+  ungroup() %>%
+  filter(!is.na(mv_error_type)) %>%
+  group_by(mv_dim_dataset_id, mv_error_type) %>%
+  summarise(
+    n_err = n(),
+    n_total = n,
+    frac = n_err / n
+  ) %>%
+  distinct() %>%
+  arrange(desc(frac), mv_error_type)
+```
+
+### Processing Algo x Error Type
+
+```{r}
+res %>%
+  filter(!is.na(mv_error_type)) %>%
+  count(mv_dim_processing, mv_error_type, sort = T)
+```
+
+## Top Errors Deep Dive
+
+```{r}
+err <- res %>%
+  filter(!is.na(mv_error)) %>%
+  select(mv_universe_id, starts_with("mv_error"), mv_dim_datasets, mv_dim_processing) %>% 
+  mutate(
+    mv_dim_dataset_id = extract_dataset_id_for_errors(mv_dim_datasets)
+  )
+
+top_errors <- err %>%
+  group_by(mv_error_type, mv_error) %>%
+  summarise(
+    n = n(),
+    mv_universe_id = first(mv_universe_id),
+    mv_dim_dataset_id = paste(unique(mv_dim_dataset_id), collapse = ","),
+    mv_dim_processing = paste(unique(mv_dim_processing), collapse = ",")
+  ) %>%
+  arrange(desc(n))
+top_errors
+```
+
+```{r}
+error_entry <- 1
+print(top_errors$mv_universe_id[[error_entry]])
+print(top_errors$mv_dim_dataset_id[[error_entry]])
+cat(top_errors$mv_error_type[[error_entry]])
+cat(top_errors$mv_error[[error_entry]])
+```
+
+Errors in baseline scenarios (these are all fixed).
+
+```{r}
+baseline_errors <- err %>%
+  filter(mv_dim_processing == "Baseline") %>% 
+  group_by(mv_error_type, mv_error) %>%
+  summarise(
+    n = n(),
+    mv_universe_id = first(mv_universe_id),
+    mv_dim_dataset_id = paste(unique(mv_dim_dataset_id), collapse = ","),
+    mv_dim_processing = paste(unique(mv_dim_processing), collapse = ",")
+  ) %>%
+  arrange(desc(n))
+baseline_errors
+
+stopifnot(nrow(baseline_errors) == 0)
+```
+
+```{r}
+res %>%
+  filter(!is.na(mv_error_type)) %>%
+  filter(mv_dim_processing == "Baseline") %>%
+  select(starts_with("mv_"))
+```
+
+# Baselines
+
+```{r}
+# Sanity Check: Are there any errors in baseline conditions?
+stopifnot(
+  res %>%
+    filter(mv_dim_processing == "none", !is.na(mv_error)) %>%
+    nrow()
+  == 0
+)
+```
+
+Calculate the difference to baseline conditions -> deltas.
+
+```{r baseline-deltas}
+delta <- calculate_deltas(res)
+```
+
+# Analyses
+
+Total N
+
+```{r}
+res %>% nrow()
+```
+
+## Scenarios
+
+Number of scenarios
+
+```{r}
+res %>% 
+  distinct(mv_dim_case_id) %>% 
+  nrow()
+```
+
+## Raw Metadata Info
+
+```{r}
+meta_features <- res %>% 
+  select(starts_with("meta_")) %>% 
+  colnames()
+
+meta_features %>% length()
+
+meta_features
+```
+
+## Runtime
+
+```{r}
+# NOTE: No execution time for errors!
+res %>% 
+  summarise(
+    mean_time_s = mean(mv_execution_time, na.rm = T),
+    sum_time_s = sum(mv_execution_time, na.rm = T),
+    sum_time_h = sum_time_s / 60 / 60
+  )
+```
+
+
+## NAs
+
+```{r}
+calc_na <- . %>%
+  summarise(
+    across(
+      everything(),
+      ~ sum(is.na(.)),
+      .names = "n_na_{.col}"
+    )
+  )
+
+delta %>%
+  group_by(mv_dim_dataset_id) %>%
+  select(starts_with("delta")) %>%
+  calc_na()
+```
+
+```{r}
+delta_dropped <- delta %>%
+  filter(if_any(starts_with("delta_"), is.na))
+delta_dropped
+
+delta <- delta %>%
+  filter(!if_any(starts_with("delta_"), is.na))
+```
+
+## Number of Cases per Dataset
+
+```{r}
+delta %>%
+  distinct(mv_dim_case_id, mv_dim_dataset_id) %>%
+  count(mv_dim_dataset_id, sort = T)
+```
+
+### Selecting one case per dataset
+
+```{r}
+# (Quasi-randomly) Select one case per dataset
+delta_single <- delta %>%
+  group_by(mv_dim_dataset_id, mv_dim_seed) %>%
+  filter(
+    mv_dim_case_id == first(mv_dim_case_id)
+  ) %>%
+  ungroup()
+```
+
+## Better or Worse?
+
+```{r}
+delta %>%
+  summarise(
+    total = n(),
+    worse_balacc = sum(delta_perf_balanced_accuracy < 0),
+    better_balacc = sum(delta_perf_balanced_accuracy > 0),
+    worse_f1 = sum(delta_perf_f1 < 0),
+    better_f1 = sum(delta_perf_f1 > 0),
+    worse_eqodds = sum(delta_eqodds_diff < 0),
+    better_eqodds = sum(delta_eqodds_diff > 0),
+    worse_dempar = sum(delta_dempar_diff < 0),
+    better_dempar = sum(delta_dempar_diff > 0)
+  ) %>%
+  t() %>%
+  data.frame() %>%
+  rename(
+    ., # pass data explicitly
+    n = `.`
+  ) %>%
+  mutate(
+    frac = n / nrow(delta)
+  )
+```
+
+## Raw Summary
+
+```{r}
+res %>% 
+  select(
+    starts_with("perf_"),
+    equalized_odds_difference,
+    demographic_parity_difference
+  ) %>% 
+  summary()
+```
+
+## Delta Summary
+
+A high level overview of delta scores.
+
+```{r fig-hist-deltas-overview}
+#| fig-width: 10
+#| fig-height: 4.5
+bin_size <- .02
+delta_viz <- delta %>%
+  pivot_longer(starts_with("delta_")) %>%
+  mutate(
+    improvement = if_else(
+      str_detect(name, "perf_"),
+      case_when(
+        value > 0 ~ "better",
+        value == 0 ~ "same",
+        value < 0 ~ "worse"
+      ),
+      case_when(
+        value > 0 ~ "worse",
+        value == 0 ~ "same",
+        value < 0 ~ "better"
+      )
+    ),
+    improvement_ish = if_else(
+      str_detect(name, "perf_"),
+      case_when(
+        value > (bin_size / 2) ~ "better",
+        value < -(bin_size / 2) ~ "worse",
+        .default = "similar"
+      ),
+      case_when(
+        value > (bin_size / 2) ~ "worse",
+        value < -(bin_size / 2) ~ "better",
+        .default = "similar"
+      )
+    )
+  )
+delta_viz %>%
+  mutate(
+    name = clean_metric_names(name),
+  ) %>% 
+  ggplot() +
+  aes(x = value, fill = improvement_ish) +
+  geom_histogram(binwidth = bin_size, center = 0) +
+  scale_fill_manual(values = c(better = c_green, worse = c_red, similar = c_grey)) +
+  facet_wrap(~name, axes = "all_x", scales = "free_y") +
+  labs(
+    x = "Delta Scores",
+    y = "Count",
+    fill = "Difference"
+  )
+```
+
+```{r}
+delta_viz %>%
+  filter(improvement != "same") %>% 
+  ggplot() +
+  aes(x = value, fill = improvement) +
+  geom_histogram(binwidth = bin_size, center = bin_size / 2) +
+  geom_histogram(
+    data = delta_viz %>% filter(improvement == "same"),
+    binwidth = bin_size * .75
+  ) +
+  scale_fill_manual(
+    values = c(better = "#1A9850", worse = "#D73027", same = "#FEE08B")
+  ) +
+  facet_wrap(~name, scales = "free")
+```
+
+```{r}
+delta_viz %>%
+  filter(improvement_ish == "similar") %>% 
+  ggplot() +
+  aes(y = "", fill = improvement) +
+  geom_bar(position = "stack") +
+  scale_fill_manual(values = c(better = "#1A9850", worse = "#D73027", same = "#BBB")) +
+  facet_wrap(~name, scales = "free_x")
+```
+
+
+```{r}
+delta_viz %>%
+  filter(improvement_ish == "similar") %>% 
+  ggplot() +
+  aes(x = value, fill = improvement) +
+  geom_histogram(binwidth = .005, center = 0) +
+  scale_fill_manual(values = c(better = "#1A9850", worse = "#D73027", same = "#BBB")) +
+  facet_wrap(~name, scales = "free_x")
+```
+
+## Delta Performance
+
+Looking at delta values for performance in more detail, exploratory.
+
+### Balanced Accuracy
+
+```{r}
+delta %>%
+  ggplot() +
+  aes(
+    x = delta_perf_balanced_accuracy,
+    y = mv_dim_processing
+  ) +
+  geom_point()
+```
+
+### F1
+
+```{r}
+delta %>%
+  ggplot() +
+  aes(
+    x = delta_perf_f1,
+    y = mv_dim_processing
+  ) +
+  geom_point()
+```
+
+## Delta Fairness
+
+### EqOdds
+
+```{r}
+delta %>%
+  ggplot() +
+  aes(
+    x = delta_eqodds_diff,
+    y = mv_dim_processing
+  ) +
+  geom_point()
+```
+
+### DemPar
+
+```{r}
+delta %>%
+  ggplot() +
+  aes(
+    x = delta_dempar_diff,
+    y = mv_dim_processing
+  ) +
+  geom_point()
+```
+
+### Illustration of Deltas
+
+Illustrating the computation of delta scores for a single scenario.
+
+```{r fig-illustration-deltas}
+#| fig-width: 7
+#| fig-height: 3.5
+df_illustration <- res %>% 
+  filter(
+    mv_dim_case_id == "bank:age",
+    mv_dim_seed == 80539
+  )
+baseline_intercept_ill <- df_illustration %>% 
+  filter(mv_dim_processing == "Baseline") %>% 
+  pull(equalized_odds_difference)
+
+df_illustration %>% 
+  mutate(
+    mv_dim_processing = mv_dim_processing %>% 
+      fct_rev()
+  ) %>% 
+  ggplot() +
+  aes(
+    x = equalized_odds_difference,
+    y = mv_dim_processing
+  ) +
+  # Horizontal lines to dots
+  geom_segment(aes(
+      x = baseline_intercept_ill,
+      xend = equalized_odds_difference, 
+      y = mv_dim_processing,
+      yend = mv_dim_processing,
+      color = if_else(
+        abs(equalized_odds_difference - baseline_intercept_ill) > (bin_size / 2),
+        if_else(
+          equalized_odds_difference < baseline_intercept_ill,
+          "better",
+          "worse"
+        ),
+        "similar"
+      )
+    ),
+    linetype = "dashed"
+  ) +
+  geom_point(size = 3) +
+  # Line to baseline
+  geom_segment(
+    data = df_illustration %>% 
+      filter(mv_dim_processing == "Baseline"),
+    aes(
+      x = equalized_odds_difference,
+      xend = equalized_odds_difference, 
+      y = 0, 
+      yend = mv_dim_processing
+    ),
+    linetype = "solid"
+  ) +
+  scale_color_manual(values = c(better = c_green, worse = c_red, similar = c_grey)) +
+  labs(
+    x = "Equalized Odds Difference",
+    y = "Processing Technique"
+  ) +
+  guides(color = "none")
+```
+
+## Perf x Fairness
+
+### Metric Correlations
+
+Examining correlations between metrics.
+
+```{r}
+delta_single %>%
+  ungroup() %>%
+  select(starts_with("delta_")) %>%
+  cor() %>%
+  corrplot::corrplot()
+```
+
+For all cases
+
+```{r}
+delta %>%
+  select(starts_with("delta_")) %>%
+  cor() %>%
+  corrplot::corrplot()
+```
+
+
+
+### F1 x EqOdds
+
+```{r}
+ggExtra::ggMarginal(
+  delta %>%
+    ggplot() +
+    aes(
+      x = delta_perf_f1,
+      y = delta_eqodds_diff
+    ) +
+    geom_point(alpha = .2)
+)
+```
+
+### F1 x DemPar
+
+```{r}
+ggExtra::ggMarginal(
+  delta %>%
+    ggplot() +
+    aes(
+      x = delta_perf_f1,
+      y = delta_dempar_diff
+    ) +
+    geom_point(alpha = .2)
+)
+```
+
+### BalAcc x EqOdds
+
+```{r}
+ggExtra::ggMarginal(
+  delta %>%
+    ggplot() +
+    aes(
+      x = delta_perf_balanced_accuracy,
+      y = delta_eqodds_diff
+    ) +
+    geom_point(alpha = .2)
+)
+```
+
+## Ranks
+
+Examining relative ranking of processing techniques.
+
+```{r viz_ranks}
+# Visualize Ranks
+viz_ranks <- function(df_ranks) {
+  df_ranks %>%
+    ggplot() +
+    aes(
+      x = factor(mv_dim_dataset_id),
+      y = ordered(rank),
+      color = mv_dim_processing
+    ) +
+    geom_point() +
+    coord_flip() +
+    facet_wrap(~mv_dim_processing) +
+    theme(legend.position = "none")
+}
+```
+
+### Ranks Intro figure
+
+```{r}
+ranks_combined <- bind_rows(
+  compute_ranks(delta, "delta_eqodds_diff"),
+  compute_ranks(delta, "delta_dempar_diff"),
+  compute_ranks(delta, "delta_perf_balanced_accuracy", asc = F),
+  compute_ranks(delta, "delta_perf_f1", asc = F)
+)
+```
+
+
+```{r}
+#| fig-width: 10
+#| fig-height: 10
+fig_ranks_combined_theme <- theme(
+    strip.placement = "outside",
+    strip.text.y.left = element_text(angle = 0),
+    strip.background = element_blank()
+  )
+
+fig_ranks_combined_a <- ranks_combined %>%
+  count(ranking_col, mv_dim_processing, rank) %>%
+  mutate(
+    ranking_col = clean_metric_names(ranking_col),
+  ) %>% 
+  ggplot() +
+  aes(
+    x = rank %>% as.factor(),
+    y = n,
+    fill = factor(rank)
+  ) +
+  geom_col() +
+  facet_grid(mv_dim_processing ~ ranking_col, switch = "y") +
+  fig_ranks_combined_theme +
+  geom_abline(intercept = 0, slope = 0) +
+  theme(axis.line.x = element_blank()) +
+  labs(x="Rank of Method", y="") +
+  scale_fill_manual(values = c_scale_ranks[1:7]) +
+  theme(legend.position = "none")
+fig_ranks_combined_a
+```
+
+```{r}
+fig_ranks_combined_b <- res %>%
+  filter(!is.na(mv_error_type)) %>%
+  mutate(
+    is_timeout = mv_error_type == "CellTimeoutError",
+    error_type = if_else(
+      is_timeout,
+      "Timeout\nError",
+      "Technical\nError"
+    )
+  ) %>%
+  count(mv_dim_processing, error_type) %>%
+  ggplot() +
+  aes(
+    x = error_type,
+    y = n
+  ) +
+  geom_col(fill = c_scale_ranks[8], width = 0.65) +
+  geom_abline(intercept = 0, slope = 0) +
+  facet_grid(mv_dim_processing ~ ., switch = "y") +
+  fig_ranks_combined_theme +
+  labs(x = "Error", y="") +
+  theme(strip.text.y.left = element_blank())
+fig_ranks_combined_b
+```
+
+```{r fig-ranks-combined}
+#| fig-width: 13
+#| fig-height: 8
+fig_ranks_combined_a +
+  fig_ranks_combined_b +
+  plot_layout(widths = c(8, 1), axes = "collect")
+```
+
+#### Correlation of Ranks
+
+```{r}
+calc_cormat <- function(df_ranks) {
+  df_ranks %>%
+    select(
+      mv_dim_case_id, mv_dim_processing, mv_dim_seed, rank
+    ) %>%
+    mutate() %>%
+    pivot_wider(
+      names_from = mv_dim_case_id,
+      values_from = rank
+    ) %>%
+    select(-starts_with("mv_dim_")) %>%
+    cor(method = "spearman", use = "pairwise.complete.obs")
+}
+```
+
+```{r}
+cormat_eqodds <- delta %>%
+  compute_ranks("delta_eqodds_diff") %>%
+  calc_cormat()
+```
+
+```{r}
+cormat_dempar <- delta %>%
+  compute_ranks("delta_dempar_diff") %>%
+  calc_cormat()
+```
+
+```{r}
+cormat_balacc <- delta %>%
+  compute_ranks("delta_perf_balanced_accuracy") %>%
+  calc_cormat()
+```
+
+```{r}
+cormat_f1 <- delta %>%
+  compute_ranks("delta_perf_f1") %>%
+  calc_cormat()
+```
+
+### Typicality
+
+```{r}
+typ_eqodds <- cormat_eqodds %>%
+  rowMeans(na.rm = T) %>%
+  data.frame(typicality_eqodds = .) %>%
+  rownames_to_column("mv_dim_case_id")
+typ_dempar <- cormat_dempar %>%
+  rowMeans(na.rm = T) %>%
+  data.frame(typicality_dempar = .) %>%
+  rownames_to_column("mv_dim_case_id")
+typ_f1 <- cormat_f1 %>%
+  rowMeans(na.rm = T) %>%
+  data.frame(typicality_f1 = .) %>%
+  rownames_to_column("mv_dim_case_id")
+typ_balacc <- cormat_balacc %>%
+  rowMeans(na.rm = T) %>%
+  data.frame(typicality_balacc = .) %>%
+  rownames_to_column("mv_dim_case_id")
+
+typ <- typ_eqodds %>%
+  full_join(typ_dempar) %>%
+  full_join(typ_f1) %>%
+  full_join(typ_balacc) %>%
+  rowwise() %>%
+  mutate(
+    typ_all = mean(c(
+      typicality_eqodds,
+      typicality_dempar,
+      typicality_f1,
+      typicality_balacc
+    ))
+  ) %>%
+  ungroup() %>%
+  mutate(
+    rank = min_rank(typ_all)
+  ) %>%
+  arrange(typ_all)
+
+typ
+```
+
+How do the usual suspects fare?
+
+```{r}
+typ %>%
+  filter(
+    str_starts(mv_dim_case_id, "(adult|compas|german_credit)")
+  )
+```
+
+
+Correlation of Typicality Measures
+
+```{r}
+typ %>%
+  select(-mv_dim_case_id) %>%
+  cor(use = "pairwise.complete.obs") %>%
+  corrplot::corrplot()
+```
+
+# Collections
+
+Via greedy algorithm: take minimum typical dataset into set, look at other datasets take minimal correlated dataset (with set) into set, repeat.
+
+```{r}
+# Combine all correlation matrices into one
+cormat_to_df <- . %>%
+  data.frame(check.names = F) %>%
+  rownames_to_column() %>%
+  pivot_longer(-rowname) %>%
+  rename(A = rowname, B = name) %>%
+  filter(A != B)
+
+df_cors <- bind_rows(
+  cormat_dempar %>%
+    cormat_to_df() %>%
+    mutate(metric = "dempar"),
+  cormat_eqodds %>%
+    cormat_to_df() %>%
+    mutate(metric = "eqodds"),
+  cormat_balacc %>%
+    cormat_to_df() %>%
+    mutate(metric = "balacc"),
+  cormat_f1 %>%
+    cormat_to_df() %>%
+    mutate(metric = "f1")
+)
+df_cors
+```
+
+```{r}
+# filtering_function should be of the following form:
+# function(potential_scenarios, scenarios_in_set) {
+#   return vector of TRUE / FALSE
+# }
+create_benchmarking_set <- function (
+    cors,
+    filtering_function,
+    initial_filter = function (potential_scenarios) {
+      TRUE
+    }
+) {
+  # Create first
+  first_dataset <- cors %>%
+    group_by(B) %>%
+    summarise(
+      typicality = mean(value, na.rm = T)
+    ) %>%
+    arrange(typicality) %>%
+    filter(initial_filter(B)) %>% 
+    head(1)
+  
+  if (nrow(first_dataset) == 0) {
+    stop("First dataset is empty.")
+  }
+  
+  tmp_benchmarking_set <- data.frame(
+    id = first_dataset$B,
+    rank = 1,
+    avg_cor = first_dataset$typicality
+  )
+  
+  # NOTE: Length needs to match the filter below
+  i <- 1
+  repeat {
+    i <- i + 1
+    next_dataset <- cors %>%
+      # Only use our set
+      filter(A %in% tmp_benchmarking_set$id) %>%
+      # Apply comparison function
+      filter(filtering_function(B, tmp_benchmarking_set$id)) %>% 
+      group_by(B) %>%
+      summarise(
+        typicality = mean(value, na.rm = T)
+      ) %>%
+      arrange(typicality) %>%
+      head(1)
+    
+    if (nrow(next_dataset) == 0) {
+      break
+    }
+  
+    tmp_benchmarking_set <- rbind(
+      tmp_benchmarking_set,
+      data.frame(
+        id = next_dataset$B,
+        rank = i,
+        avg_cor = next_dataset$typicality
+      )
+    )
+  }
+  
+  tmp_benchmarking_set
+}
+```
+
+## De-Correlated Collections (general)
+
+```{r}
+benchmarking_set <- create_benchmarking_set(df_cors, function(
+    potential_scenarios, scenarios_in_set
+) {
+  !(
+    extract_dataset_from_case_id(potential_scenarios) %in%
+      extract_dataset_from_case_id(scenarios_in_set)
+  )
+})
+
+bench_rank_threshold_0 <- benchmarking_set %>% 
+  filter(avg_cor >= 0) %>% 
+  pull(rank) %>% 
+  min()
+bench_rank_threshold_strict <- 5 + 1
+
+benchmarking_set <- benchmarking_set %>% 
+  mutate(
+    included = if_else(
+      rank < bench_rank_threshold_strict,
+      "small",
+      if_else(
+        rank < bench_rank_threshold_0,
+        "large",
+        "excluded"
+      )
+    )
+  )
+
+benchmarking_set
+```
+
+
+```{r}
+benchmarking_set %>% 
+  knitr::kable()
+```
+
+Correlation of each dataset in the set of datasets with the other datasets in the set (at the moment it was added).
+
+```{r fig-bench-cors}
+#| fig-width: 10
+#| fig-height: 4
+benchmarking_set %>%
+  ggplot() +
+  aes(
+    x = rank,
+    y = avg_cor,
+    fill = included
+  ) +
+  geom_col() +
+  labs(
+    y = "Correlation with Datasets in Collection",
+    x = "Position of Dataset",
+    fill = "Included in\nde-correlated\ncollection?"
+  ) +
+  scale_fill_manual(
+    values = c(
+      excluded = c_grey,
+      large = c_cat_2,
+      small = c_cat_1
+    )
+  )
+```
+
+## Openly Licensed
+
+```{r}
+open_licenses <- c(
+  "CC BY 4.0",
+  "CC 0",
+  "CC BY-SA 4.0",
+  "Apache License",
+  "GPL-3.0"
+)
+openly_licensed_ids <- ann %>% 
+  select(ann_new_dataset_id, ann_license) %>% 
+  mutate(
+    is_open = str_trim(ann_license) %in% open_licenses
+  ) %>% 
+  filter(is_open) %>% 
+  distinct() %>% 
+  pull(ann_new_dataset_id)
+
+bm_set_open <- create_benchmarking_set(df_cors, function(
+    potential_scenarios, scenarios_in_set
+) {
+  !(
+    extract_dataset_from_case_id(potential_scenarios) %in%
+      extract_dataset_from_case_id(scenarios_in_set)
+  ) &
+  (extract_dataset_from_case_id(potential_scenarios) %in% openly_licensed_ids)
+}, initial_filter = function(potential_scenarios) {
+  (extract_dataset_from_case_id(potential_scenarios) %in% openly_licensed_ids)
+})
+
+bm_set_open <- bm_set_open %>% 
+  mutate(
+    included = if_else(
+      rank < 5 + 1,
+      "small",
+      if_else(
+        rank < (
+          bm_set_open %>% 
+          filter(avg_cor >= 0) %>% 
+          pull(rank) %>% 
+          min()
+        ),
+        "large",
+        "excluded"
+      )
+    )
+  )
+
+bm_set_open
+```
+
+## Geographically Diverse
+
+```{r}
+get_locations_by_id <- function(scenario_ids) {
+  tibble(
+    ann_new_dataset_id = extract_dataset_from_case_id(scenario_ids)
+  ) %>% 
+    left_join(
+      ann %>% 
+        select(ann_new_dataset_id, ann_country)
+    ) %>% 
+    pull(ann_country)
+}
+
+bm_set_geo <- create_benchmarking_set(df_cors, function(
+    potential_scenarios, scenarios_in_set
+) {
+  !(
+    extract_dataset_from_case_id(potential_scenarios) %in%
+      extract_dataset_from_case_id(scenarios_in_set)
+  ) &
+  !(
+    get_locations_by_id(potential_scenarios) %in%
+      get_locations_by_id(scenarios_in_set)
+  )
+}, initial_filter = function(potential_scenarios) {
+  !is.na(get_locations_by_id(potential_scenarios))
+})
+
+bm_set_geo <- bm_set_geo %>% 
+  mutate(
+    included = if_else(
+      rank < 5 + 1,
+      "small",
+      if_else(
+        rank < (
+          bm_set_geo %>% 
+          filter(avg_cor >= 0) %>% 
+          pull(rank) %>% 
+          min()
+        ),
+        "large",
+        "excluded"
+      )
+    )
+  )
+
+bm_set_geo
+```
+
+## Export
+
+Export the full default benchmarking_set to use as default scenarios.
+
+```{r}
+default_scenarios <- ann %>% 
+  select(ann_new_dataset_id) %>% 
+  left_join(
+    benchmarking_set %>% 
+      mutate(ann_new_dataset_id = extract_dataset_from_case_id(id)) %>% 
+      rename(default_scenario = id)
+  ) %>% 
+  select(
+    ann_new_dataset_id, default_scenario
+  ) %>% 
+  mutate(
+    sensitive = extract_sensitive_from_case_id(default_scenario)
+  ) %>% 
+  select(-default_scenario)
+
+default_scenarios %>% 
+  write_csv("output/default_scenarios.csv")
+
+default_scenarios
+```
+
+```{r}
+get_ann_column_by_id <- function(scenario_ids, column_name) {
+  tibble(
+    ann_new_dataset_id = extract_dataset_from_case_id(scenario_ids)
+  ) %>%
+    left_join(
+      ann %>%
+        select(ann_new_dataset_id, !!sym(column_name)),
+      by = "ann_new_dataset_id"
+    ) %>%
+    pull(!!sym(column_name))
+}
+
+collection_for_web <- function(data, ...) {
+  data %>% 
+    select(-included) %>% 
+    jsonlite::write_json(..., pretty = T)
+  return(data)
+}
+
+meta <- load_meta()
+get_meta_column_by_id <- function(scenario_ids, column_name) {
+  tibble(
+    ann_new_dataset_id = extract_dataset_from_case_id(scenario_ids)
+  ) %>%
+    left_join(
+      meta %>%
+        select(ann_new_dataset_id, !!sym(column_name)),
+      by = "ann_new_dataset_id"
+    ) %>%
+    pull(!!sym(column_name))
+}
+
+add_row_number <- . %>% 
+  mutate(
+    ` ` = row_number()
+  ) %>% 
+  relocate(` `)
+
+add_default_info <- . %>% 
+  add_row_number()
+
+add_extra_info <- . %>% 
+  mutate(
+    Domain = get_ann_column_by_id(scenario_id, "ann_domain_class"),
+    # Rows = get_meta_column_by_id(scenario_id, "meta_pretrans_n_rows"),
+    # Cols = get_meta_column_by_id(scenario_id, "meta_pretrans_n_cols"),
+  )
+
+collection_output <- function (collection, name = "") {
+  cat("==== ", name, " ====\n")
+  collection %>% 
+    nrow() %>% 
+    print()
+  cat ("\n----- Python Below -----\n")
+  collection %>% 
+    pull(scenario_id) %>% 
+    paste0('"', ., '"', collapse = ",\n") %>% 
+    cat()
+  cat ("\n----- Latex Below -----\n")
+  collection %>% 
+    mutate(
+      scenario_id = scenario_id %>%
+        str_replace_all(stringr::fixed(";"), "; ")
+    ) %>% 
+    separate(
+      scenario_id,
+      into = c("Dataset", "Sens. Attributes"),
+      sep = ":"
+    ) %>% 
+    mutate(
+      C = case_match(
+        included,
+        "small" ~ "$k$",
+        "large" ~ "$\\tau$",
+        .default = ""
+      )
+    ) %>% 
+    select(-included) %>% 
+    relocate(C, .before = "Dataset") %>% 
+    knitr::kable(
+      booktabs = T,
+      format = "latex",
+      label = name %>%
+        str_to_lower() %>%
+        str_replace_all("[^A-Za-z0-9]+", "-") %>% 
+        str_replace_all("^-+|-+$", ""),
+      caption = paste("Scenarios in the ", name, " collection."),
+      linesep = ""
+    ) %>% 
+    kableExtra::column_spec(4, width = "3.8cm") %>% 
+    cat()
+}
+
+benchmarking_set %>% 
+  filter(included %in% c("small")) %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_decor_small.csv") %>% 
+  collection_for_web("output/collection_decor_small.json") %>% 
+  add_default_info() %>% 
+  add_extra_info() %>% 
+  collection_output(name = "De-Correlated Datasets (small)")
+
+benchmarking_set %>% 
+  filter(included %in% c("small", "large")) %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_decor_large.csv") %>% 
+  collection_for_web("output/collection_decor_large.json") %>% 
+  add_default_info() %>% 
+  add_extra_info() %>% 
+  collection_output(name = "De-Correlated Datasets (large)")
+
+bm_set_open %>% 
+  filter(included %in% c("small")) %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_open_licensed_small.csv") %>% 
+  collection_for_web("output/collection_open_licensed_small.json") %>% 
+  add_default_info() %>% 
+  mutate(
+    license = get_ann_column_by_id(scenario_id, "ann_license")
+  ) %>% 
+  collection_output(name = "Permissively Licensed Datasets (small)")
+
+bm_set_open %>% 
+  filter(included %in% c("small", "large")) %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_open_licensed_large.csv") %>% 
+  collection_for_web("output/collection_open_licensed_large.json") %>% 
+  add_default_info() %>% 
+  mutate(
+    license = get_ann_column_by_id(scenario_id, "ann_license")
+  ) %>% 
+  collection_output(name = "Permissively Licensed Datasets (large)")
+
+bm_set_open %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_open_licensed_all.csv") %>% 
+  collection_for_web("output/collection_open_licensed_all.json") %>% 
+  add_default_info() %>% 
+  mutate(
+    license = get_ann_column_by_id(scenario_id, "ann_license")
+  ) %>% 
+  collection_output(name = "Permissively Licensed Datasets (all)")
+
+bm_set_geo %>% 
+  filter(included %in% c("small")) %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_geo_small.csv") %>% 
+  collection_for_web("output/collection_geo_small.json") %>% 
+  add_default_info() %>% 
+  mutate(
+    country = get_ann_column_by_id(scenario_id, "ann_country")
+  ) %>% 
+  collection_output(name = "Geographically Diverse Datasets (small)")
+
+bm_set_geo %>% 
+  filter(included %in% c("small", "large")) %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_geo_large.csv") %>% 
+  collection_for_web("output/collection_geo_large.json") %>% 
+  add_default_info() %>% 
+  mutate(
+    country = get_ann_column_by_id(scenario_id, "ann_country")
+  ) %>% 
+  collection_output(name = "Geographically Diverse Datasets (large)")
+
+# Note that large has a different criterion here
+bm_set_geo %>% 
+  select(scenario_id = id, included) %>% 
+  write_csv("output/collection_geo_all.csv") %>% 
+  collection_for_web("output/collection_geo_all.json") %>% 
+  add_default_info() %>% 
+  mutate(
+    country = get_ann_column_by_id(scenario_id, "ann_country")
+  ) %>% 
+  collection_output(name = "Geographically Diverse Datasets (all)")
+```
+
+# Mapping Datasets
+
+Visualizing the distribution of datasets (based on computed metadata).
+
+```{r}
+# Create a dataframe with metadata features for visualization
+df_meta_viz <- delta %>%
+  select(mv_dim_case_id, starts_with("meta_")) %>%
+  group_by(mv_dim_case_id) %>%
+  summarise(across(starts_with("meta_"), ~ mean(., na.rm = TRUE))) %>%
+  ungroup()
+
+# Check for NAs in metadata
+na_counts <- colSums(is.na(df_meta_viz))
+if (any(na_counts > 0)) {
+  cat("Features with NAs:\n")
+  print(na_counts[na_counts > 0])
+}
+
+# Replace NAs with mean values for numeric columns
+df_meta_viz <- df_meta_viz %>%
+  mutate(across(where(is.numeric), ~ ifelse(is.na(.), mean(., na.rm = TRUE), .)))
+```
+
+```{r}
+zero_variance_columns <- df_meta_viz %>%
+  summarise(across(starts_with("meta_"), ~ var(.))) %>%
+  t() %>%
+  as.data.frame() %>%
+  filter(V1 == 0) %>%
+  rownames()
+
+if (length(zero_variance_columns) > 0) {
+  warning(paste("Detected (and removing) zero variance columns:", zero_variance_columns))
+  df_meta_viz <- df_meta_viz %>%
+    select(-all_of(zero_variance_columns))
+}
+```
+
+### PCA-Based
+
+```{r}
+# Perform PCA on metadata
+meta_pca <- df_meta_viz %>%
+  select(-starts_with("mv_dim_")) %>%
+  scale() %>% # Scale the features
+  prcomp()
+
+# Create visualization dataframe
+df_meta_pca <- data.frame(
+  mv_dim_case_id = df_meta_viz$mv_dim_case_id,
+  PC1 = meta_pca$x[, 1],
+  PC2 = meta_pca$x[, 2]
+)
+
+# Plot first two principal components
+df_meta_pca %>%
+  ggplot(aes(x = PC1, y = PC2)) +
+  geom_point() +
+  geom_text(aes(label = mv_dim_case_id), size = 3, vjust = -0.5) +
+  labs(title = "PCA visualization of datasets based on metadata features")
+```
+
+```{r}
+# Show variance explained by metadata PCA
+meta_var_explained <- meta_pca$sdev^2 / sum(meta_pca$sdev^2)
+df_meta_var_explained <- data.frame(
+  PC = 1:length(meta_var_explained),
+  var_explained = meta_var_explained,
+  cumulative = cumsum(meta_var_explained)
+)
+
+df_meta_var_explained %>%
+  head(10) %>%
+  knitr::kable(digits = 3)
+
+# Plot variance explained
+df_meta_var_explained %>%
+  ggplot(aes(x = PC)) +
+  geom_line(aes(y = var_explained)) +
+  geom_point(aes(y = var_explained)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    title = "PCA Scree Plot for Metadata Features",
+    y = "Variance Explained",
+    x = "Principal Component"
+  )
+```
+
+```{r}
+# Show top feature loadings for first two PCs
+data.frame(
+  feature = colnames(df_meta_viz %>% select(-mv_dim_case_id)),
+  PC1 = meta_pca$rotation[, 1],
+  PC2 = meta_pca$rotation[, 2]
+) %>%
+  mutate(
+    PC1_abs = abs(PC1),
+    PC2_abs = abs(PC2)
+  ) %>%
+  arrange(desc(PC1_abs)) %>%
+  head(10) %>%
+  select(-PC1_abs, -PC2_abs) %>%
+  knitr::kable(digits = 3)
+```
+
+### t-SNE
+
+```{r}
+# Run t-SNE on metadata features
+set.seed(42) # For reproducibility
+meta_tsne <- Rtsne::Rtsne(
+  df_meta_viz %>%
+    select(-mv_dim_case_id),
+  dims = 2,
+  verbose = TRUE,
+  perplexity = min(30, nrow(df_meta_viz) / 4), # Adjust perplexity based on dataset size
+  check_duplicates = FALSE
+)
+
+df_meta_tsne <- data.frame(
+  mv_dim_case_id = df_meta_viz$mv_dim_case_id,
+  tsne_dim_1 = meta_tsne$Y[, 1],
+  tsne_dim_2 = meta_tsne$Y[, 2]
+)
+
+# Basic t-SNE plot
+df_meta_tsne %>%
+  ggplot() +
+  aes(x = tsne_dim_1, y = tsne_dim_2) +
+  geom_point() +
+  labs(title = "t-SNE visualization of datasets based on metadata")
+```
+
+```{r}
+# t-SNE with benchmark information
+df_meta_tsne %>%
+  # First get the case_id for each dataset_id to join with benchmark set
+  left_join(delta %>%
+    select(mv_dim_dataset_id, mv_dim_case_id) %>%
+    distinct()) %>%
+  left_join(benchmarking_set %>% rename(mv_dim_case_id = id)) %>%
+  mutate(
+    top_10 = rank <= 10
+  ) %>%
+  ggplot() +
+  aes(x = tsne_dim_1, y = tsne_dim_2, color = top_10) +
+  geom_point() +
+  geom_text(aes(label = if_else(top_10, as.character(rank), "")),
+    size = 3, hjust = -0.5, vjust = -0.5
+  ) +
+  labs(title = "t-SNE visualization of metadata with benchmark information")
+```
+
+### UMAP
+
+```{r}
+# Run UMAP on metadata features
+set.seed(42) # For reproducibility
+meta_umap <- uwot::umap(
+  df_meta_viz %>%
+    select(-mv_dim_case_id),
+  n_neighbors = min(15, nrow(df_meta_viz) - 1),
+  min_dist = 0.1,
+  n_components = 2,
+  metric = "euclidean",
+  verbose = TRUE
+)
+
+df_meta_umap <- data.frame(
+  mv_dim_case_id = df_meta_viz$mv_dim_case_id,
+  umap_dim_1 = meta_umap[, 1],
+  umap_dim_2 = meta_umap[, 2]
+) %>%
+  # First get the case_id for each dataset_id to join with benchmark set
+  left_join(delta %>%
+    select(mv_dim_dataset_id, mv_dim_case_id) %>%
+    distinct()
+  ) %>%
+  left_join(benchmarking_set %>% rename(mv_dim_case_id = id)) %>%
+  mutate(
+    top_10 = rank <= 10,
+    included = replace_na(included, "excluded")
+  ) %>% 
+  left_join(
+    ann %>% 
+      select(ann_new_dataset_id, ann_is_large) %>% 
+      rename(
+        mv_dim_dataset_id = ann_new_dataset_id
+      )
+  )
+
+# Basic UMAP plot
+df_meta_umap %>%
+  ggplot() +
+  aes(x = umap_dim_1, y = umap_dim_2) +
+  geom_point()
+```
+
+```{r fig-meta-umap-benchmark-all}
+#| fig-width: 7
+#| fig-height: 3.5
+# UMAP with benchmark information
+fig_meta_umap_all <- df_meta_umap %>%
+  ggplot() +
+  aes(x = umap_dim_1, y = umap_dim_2, color = ann_is_large) +
+  geom_point() +
+  geom_point(
+    data = df_meta_umap %>%
+      filter(ann_is_large)
+  ) +
+  scale_color_manual(
+    values = c(
+      "FALSE" = c_grey,
+      "TRUE" = c_red
+    )
+  )
+fig_meta_umap_all
+```
+
+```{r fig-meta-umap-benchmark}
+#| fig-width: 7
+#| fig-height: 3
+# UMAP with benchmark information
+fig_meta_umap <- df_meta_umap %>%
+  ggplot() +
+  aes(x = umap_dim_1, y = umap_dim_2, color = included) +
+  geom_point() +
+  geom_point(
+    data = df_meta_umap %>%
+      filter(included == "large")
+  ) +
+  geom_point(
+    data = df_meta_umap %>%
+      filter(included == "small")
+  ) +
+  scale_color_manual(
+    values = c(
+      excluded = c_grey,
+      large = c_cat_2,
+      small = c_cat_1
+    )
+  ) +
+  labs(
+    x = "UMAP Dimension using Computed Metadata (1)",
+    y = "UMAP Dim. using C.M. (2)",
+    color = "Included in\nde-correlated\ncollection?"
+  )
+fig_meta_umap
+```
+
+```{r}
+if (knitr::is_html_output()) {
+  girafe(
+    ggobj = fig_meta_umap +
+      geom_point_interactive(
+        aes(tooltip = paste(rank, mv_dim_dataset_id, mv_dim_case_id, sep = "\n"))
+      )
+  )
+}
+```

@@ -1,0 +1,9 @@
+*_files/
+*.html
+*.aux
+*.pdf
+*.tex
+*.Rmarkdown
+
+!data/agg_8_run_outputs.csv.gz
+!data/metadata.csv
