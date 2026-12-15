@@ -325,7 +325,7 @@ wheels = [
 
 [[package]]
 name = "fairml-datasets"
-version = "0.2.5"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aif360" },
@@ -336,9 +336,9 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/31/ad/74f20c9c19fd3749f43a9174dfa01df138b195b0f8161b2aa29bc875cd4f/fairml_datasets-0.2.5.tar.gz", hash = "sha256:cfac32b0a88104c16317ba99b61239ea8e8dd67ce1ebe3e7bb33fde069630f8c", size = 104057, upload-time = "2025-12-17T15:09:55.056Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a8/ed/cfbf1679d15cc3126c4ed1e549c37a190ab61edc59c2d24d87d6a106087f/fairml_datasets-0.3.0.tar.gz", hash = "sha256:a40f079274daa7de6dac9c79a3b854654435907b8597fbc738066eb9133c48be", size = 109082, upload-time = "2026-12-15T11:05:38.388Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c3/27/54b01ec9b56bdc0d20c86d08df491eb9dfe07e54c03a3a786351797cd2cc/fairml_datasets-0.2.5-py3-none-any.whl", hash = "sha256:fa5eddf9d0b5334fc6bfb8137952876a3970d5e182c7622d9b2c149dc651f8b2", size = 105386, upload-time = "2025-12-17T15:09:53.657Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/f2/84998175a9edee6c420d73e04da6cfd93b3734bba1467f7bab81aece61ea/fairml_datasets-0.3.0-py3-none-any.whl", hash = "sha256:37f25c807ecc4605b26ad588d0ff631b8af6acc19b266a3455a92907d9daeec8", size = 108161, upload-time = "2026-12-15T11:05:37.168Z" },
 ]
 
 [[package]]
@@ -380,14 +380,14 @@ requires-dist = [
     { name = "blackboxauditing", specifier = ">=0.1.54" },
     { name = "click", specifier = ">=8.1.7" },
     { name = "fairlearn", specifier = ">=0.11.0" },
-    { name = "fairml-datasets", specifier = ">=0.2.5" },
+    { name = "fairml-datasets", specifier = ">=0.3.0" },
     { name = "fastparquet", specifier = ">=2024.11.0" },
     { name = "folktables", specifier = ">=0.0.12" },
     { name = "mkdocs", marker = "extra == 'docs'" },
     { name = "mkdocs-click", marker = "extra == 'docs'" },
     { name = "mkdocs-material", marker = "extra == 'docs'" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'" },
-    { name = "multiversum", specifier = ">=0.7.0" },
+    { name = "multiversum", specifier = ">=0.7.2" },
     { name = "pytest", specifier = ">=8.3.3" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "rich", specifier = ">=13.9.4" },
@@ -1023,7 +1023,7 @@ wheels = [
 
 [[package]]
 name = "multiversum"
-version = "0.7.0"
+version = "0.7.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -1034,9 +1034,9 @@ dependencies = [
     { name = "rich" },
     { name = "tomli" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7e/0a/be97e59b1b17da7b7fdab8fe3a215c25cd215df6cc9f6e0ebc614d08e08a/multiversum-0.7.0.tar.gz", hash = "sha256:ab4f0c83ea3bd5d220e3090bbd474608e762aa6ba599d81303b890e09593f938", size = 36815, upload-time = "2025-04-04T21:37:56.749Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3f/ac/38ead29191332cfe56e2e372a025c474b06a28d7aaf36b1007e828153c22/multiversum-0.7.2.tar.gz", hash = "sha256:f4f2de45a490d626648a7164508a17463141ce86ae30a251a0b96aaffed300e5", size = 38585, upload-time = "2025-12-19T14:08:53.128Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f3/5d/9d4c2e1cd0b1bd607fc0920459c5b5881724a2057676e28e6cd840db1284/multiversum-0.7.0-py3-none-any.whl", hash = "sha256:d69bde99a2dd5ccc2ae0c5cb657c8dbb27be8d9f2f8af5fb4b487ae4d6d1bdcc", size = 28773, upload-time = "2025-04-04T21:37:55.291Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/29/a044f55dd0aa9054824465955f0f5a323a3a999c717c0e6e12a549383a60/multiversum-0.7.2-py3-none-any.whl", hash = "sha256:33a31e908e29f73e1ab7a2cf9b25f4e68fb5649a9763644c8871c407e374b91e", size = 29843, upload-time = "2025-12-19T14:08:41.379Z" },
 ]
 
 [[package]]
