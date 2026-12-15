@@ -2,7 +2,7 @@ from multiversum import Config
 from fairml_datasets import Datasets
 from fairml_datasets.collections import Corpus
 
-datasets = Datasets(inclue_large_datasets=True)
+datasets = Datasets(include_large_datasets=True)
 dataset_ids = datasets.get_ids()
 
 pairs = [

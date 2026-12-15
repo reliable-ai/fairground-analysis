@@ -10,7 +10,7 @@ dependencies = [
     "blackboxauditing>=0.1.54",
     "click>=8.1.7",
     "fairlearn>=0.11.0",
-    "fairml-datasets",
+    "fairml-datasets>=0.2.5",
     "fastparquet>=2024.11.0",
     "folktables>=0.0.12",
     "multiversum>=0.7.0",
@@ -24,7 +24,6 @@ dependencies = [
 
 [tool.uv.sources]
 fairness-datasets = { workspace = true }
-fairml-datasets = { path = "fairml_datasets" }
 
 [project.optional-dependencies]
 test = ["pytest", "ruff"]
